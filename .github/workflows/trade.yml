@@ -2,7 +2,7 @@ name: VRP Daily Trade
 
 on:
   schedule:
-    - cron: '45 13 * * 1-5'
+    - cron: '32 14 * * 1-5'
   workflow_dispatch:
 
 permissions:
