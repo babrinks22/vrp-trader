@@ -2,7 +2,7 @@
   "slots": {
     "IWM_A": {
       "position": null,
-      "next_entry": "2026-12-07",
+      "next_entry": "2026-12-08",
       "closed_trades": [
         {
           "entry_date": "2026-05-26",
@@ -271,7 +271,7 @@
     },
     "IWM_C": {
       "position": null,
-      "next_entry": "2026-12-07",
+      "next_entry": "2026-12-08",
       "closed_trades": [
         {
           "entry_date": "2026-06-04",
@@ -410,7 +410,7 @@
     },
     "IWM_B": {
       "position": null,
-      "next_entry": "2026-12-07",
+      "next_entry": "2026-12-08",
       "closed_trades": [
         {
           "entry_date": "2026-07-30",
@@ -552,7 +552,7 @@
     },
     "IWM_D": {
       "position": null,
-      "next_entry": "2026-12-07",
+      "next_entry": "2026-12-08",
       "closed_trades": [
         {
           "entry_date": "2026-08-21",
@@ -1169,6 +1169,10 @@
     },
     {
       "date": "2026-12-04",
+      "value": 10102.93
+    },
+    {
+      "date": "2026-12-07",
       "value": 10102.93
     }
   ],
