@@ -5816,3 +5816,48 @@
 2026-12-16 22:18:12,046  INFO  Generating portfolio equity chart...
 2026-12-16 22:18:12,333  INFO    Portfolio chart saved: diagrams/portfolio_equity.png  (value=$10,103, PnL=+$1,103)
 2026-12-16 22:18:12,333  INFO  Done.
+2026-12-17 19:14:19,511  INFO  ============================================================
+2026-12-17 19:14:19,511  INFO  VRP Live Trader — 2026-12-17  LIVE
+2026-12-17 19:14:19,511  INFO  ============================================================
+2026-12-17 19:14:19,669  INFO  Portfolio (last equity):   $10,102.93  (Live)
+2026-12-17 19:14:19,669  INFO  Portfolio (live MTM):      $10,102.93  (not used for sizing — includes option bid-ask drag)
+2026-12-17 19:14:19,670  INFO  Checking for assignments...
+2026-12-17 19:14:19,707  INFO    Assignment check: no stock positions found — all clear
+2026-12-17 19:14:19,707  INFO  Computing regimes...
+2026-12-17 19:14:20,364  INFO    IWM: Trend=bearish  Vol=low  ATR=contracting  → regime_dispatched
+2026-12-17 19:14:20,365  INFO      $264.31  VIX=20.4  HV=24.8%  RSI=45.0  fresh_VIX_high=False
+2026-12-17 19:14:20,365  INFO  Managing open positions...
+2026-12-17 19:14:20,365  INFO    Slot IWM_A: no open position
+2026-12-17 19:14:20,365  INFO    Slot IWM_B: no open position
+2026-12-17 19:14:20,365  INFO    Slot IWM_C: no open position
+2026-12-17 19:14:20,365  INFO    Slot IWM_D: no open position
+2026-12-17 19:14:20,365  INFO  Checking entry opportunities...
+2026-12-17 19:14:20,401  INFO    Slot IWM_A: select_strategy → iron_condor  put_delta=0.20  call_delta=0.20  (RSI=45.0, vix_fresh_high=False)
+2026-12-17 19:14:20,589  INFO    Slot IWM_A: entering iron_condor  regime=bearish+low+contracting  rfr=4.28%  iv_est=0.293  target_expiry=2027-01-16
+2026-12-17 19:14:20,777  INFO    IV refined: HV-est=0.293 → implied=0.240 (from probe IWM270115P00248000 mid=$1.52)
+2026-12-17 19:14:21,209  INFO    Slot IWM_A: credit $1.700 is only 10.0% of the $17.0 wing — below the 12.0% minimum for iron_condor. Skipping — retry tomorrow.
+2026-12-17 19:14:21,245  INFO    Slot IWM_B: select_strategy → iron_condor  put_delta=0.20  call_delta=0.20  (RSI=45.0, vix_fresh_high=False)
+2026-12-17 19:14:21,245  INFO    Slot IWM_B: entering iron_condor  regime=bearish+low+contracting  rfr=4.28%  iv_est=0.293  target_expiry=2027-01-16
+2026-12-17 19:14:21,341  INFO    IV refined: HV-est=0.293 → implied=0.240 (from probe IWM270115P00248000 mid=$1.52)
+2026-12-17 19:14:21,760  INFO    Slot IWM_B: credit $1.685 is only 9.9% of the $17.0 wing — below the 12.0% minimum for iron_condor. Skipping — retry tomorrow.
+2026-12-17 19:14:21,796  INFO    Slot IWM_C: select_strategy → iron_condor  put_delta=0.20  call_delta=0.20  (RSI=45.0, vix_fresh_high=False)
+2026-12-17 19:14:21,796  INFO    Slot IWM_C: entering iron_condor  regime=bearish+low+contracting  rfr=4.28%  iv_est=0.293  target_expiry=2027-01-16
+2026-12-17 19:14:22,013  INFO    IV refined: HV-est=0.293 → implied=0.240 (from probe IWM270115P00248000 mid=$1.52)
+2026-12-17 19:14:22,388  INFO    Slot IWM_C: credit $1.685 is only 9.9% of the $17.0 wing — below the 12.0% minimum for iron_condor. Skipping — retry tomorrow.
+2026-12-17 19:14:22,423  INFO    Slot IWM_D: select_strategy → iron_condor  put_delta=0.20  call_delta=0.20  (RSI=45.0, vix_fresh_high=False)
+2026-12-17 19:14:22,423  INFO    Slot IWM_D: entering iron_condor  regime=bearish+low+contracting  rfr=4.28%  iv_est=0.293  target_expiry=2027-01-16
+2026-12-17 19:14:22,517  INFO    IV refined: HV-est=0.293 → implied=0.240 (from probe IWM270115P00248000 mid=$1.52)
+2026-12-17 19:14:22,916  INFO    Slot IWM_D: credit $1.685 is only 9.9% of the $17.0 wing — below the 12.0% minimum for iron_condor. Skipping — retry tomorrow.
+2026-12-17 19:14:22,917  INFO  State saved.
+2026-12-17 19:14:22,917  INFO  ------------------------------------------------------------
+2026-12-17 19:14:22,917  INFO    Slot IWM_A (IWM 17.5%): EMPTY  next: 2026-12-18
+2026-12-17 19:14:22,917  INFO    Slot IWM_B (IWM 17.5%): EMPTY  next: 2026-12-18
+2026-12-17 19:14:22,917  INFO    Slot IWM_C (IWM 17.5%): EMPTY  next: 2026-12-18
+2026-12-17 19:14:22,917  INFO    Slot IWM_D (IWM 17.5%): EMPTY  next: 2026-12-18
+2026-12-17 19:14:22,917  INFO    Portfolio: $10,103  |  Cash reserve ~20%
+2026-12-17 19:14:22,917  INFO  Generating daily live diagrams...
+2026-12-17 19:14:23,242  INFO  Failed to extract font properties from /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf: Non-scalable fonts are not supported
+2026-12-17 19:14:23,256  INFO  generated new fontManager
+2026-12-17 19:14:23,393  INFO  Generating portfolio equity chart...
+2026-12-17 19:14:23,666  INFO    Portfolio chart saved: diagrams/portfolio_equity.png  (value=$10,103, PnL=+$1,103)
+2026-12-17 19:14:23,666  INFO  Done.
