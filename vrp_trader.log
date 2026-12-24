@@ -6037,3 +6037,36 @@
 2026-12-23 20:07:23,547  INFO  Generating portfolio equity chart...
 2026-12-23 20:07:23,893  INFO    Portfolio chart saved: diagrams/portfolio_equity.png  (value=$10,103, PnL=+$1,103)
 2026-12-23 20:07:23,893  INFO  Done.
+2026-12-24 20:11:08,860  INFO  ============================================================
+2026-12-24 20:11:08,860  INFO  VRP Live Trader — 2026-12-24  LIVE
+2026-12-24 20:11:08,860  INFO  ============================================================
+2026-12-24 20:11:09,452  INFO  Portfolio (last equity):   $10,102.93  (Live)
+2026-12-24 20:11:09,452  INFO  Portfolio (live MTM):      $10,102.93  (not used for sizing — includes option bid-ask drag)
+2026-12-24 20:11:09,452  INFO  Checking for assignments...
+2026-12-24 20:11:09,522  INFO    Assignment check: no stock positions found — all clear
+2026-12-24 20:11:09,522  INFO  Computing regimes...
+2026-12-24 20:11:10,128  INFO    IWM: Trend=neutral  Vol=low  ATR=contracting  → regime_dispatched
+2026-12-24 20:11:10,128  INFO      $268.07  VIX=14.8  HV=19.1%  RSI=50.3  fresh_VIX_high=False
+2026-12-24 20:11:10,128  INFO  Managing open positions...
+2026-12-24 20:11:10,128  INFO    Slot IWM_A: no open position
+2026-12-24 20:11:10,128  INFO    Slot IWM_B: no open position
+2026-12-24 20:11:10,128  INFO    Slot IWM_C: no open position
+2026-12-24 20:11:10,128  INFO    Slot IWM_D: no open position
+2026-12-24 20:11:10,128  INFO  Checking entry opportunities...
+2026-12-24 20:11:10,128  INFO    Slot IWM_A: market closed — skipping entry, will retry next run
+2026-12-24 20:11:10,128  INFO    Slot IWM_B: market closed — skipping entry, will retry next run
+2026-12-24 20:11:10,128  INFO    Slot IWM_C: market closed — skipping entry, will retry next run
+2026-12-24 20:11:10,128  INFO    Slot IWM_D: market closed — skipping entry, will retry next run
+2026-12-24 20:11:10,130  INFO  State saved.
+2026-12-24 20:11:10,130  INFO  ------------------------------------------------------------
+2026-12-24 20:11:10,130  INFO    Slot IWM_A (IWM 17.5%): EMPTY  next: 2026-12-28
+2026-12-24 20:11:10,130  INFO    Slot IWM_B (IWM 17.5%): EMPTY  next: 2026-12-28
+2026-12-24 20:11:10,130  INFO    Slot IWM_C (IWM 17.5%): EMPTY  next: 2026-12-28
+2026-12-24 20:11:10,130  INFO    Slot IWM_D (IWM 17.5%): EMPTY  next: 2026-12-28
+2026-12-24 20:11:10,130  INFO    Portfolio: $10,103  |  Cash reserve ~20%
+2026-12-24 20:11:10,130  INFO  Generating daily live diagrams...
+2026-12-24 20:11:10,392  INFO  Failed to extract font properties from /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf: Non-scalable fonts are not supported
+2026-12-24 20:11:10,434  INFO  generated new fontManager
+2026-12-24 20:11:10,594  INFO  Generating portfolio equity chart...
+2026-12-24 20:11:10,934  INFO    Portfolio chart saved: diagrams/portfolio_equity.png  (value=$10,103, PnL=+$1,103)
+2026-12-24 20:11:10,934  INFO  Done.
