@@ -6235,3 +6235,36 @@
 2026-12-31 21:00:21,738  INFO  Generating portfolio equity chart...
 2026-12-31 21:00:22,030  INFO    Portfolio chart saved: diagrams/portfolio_equity.png  (value=$10,103, PnL=+$1,103)
 2026-12-31 21:00:22,030  INFO  Done.
+2027-01-01 21:26:13,927  INFO  ============================================================
+2027-01-01 21:26:13,927  INFO  VRP Live Trader — 2027-01-01  LIVE
+2027-01-01 21:26:13,927  INFO  ============================================================
+2027-01-01 21:26:13,993  INFO  Portfolio (last equity):   $10,102.93  (Live)
+2027-01-01 21:26:13,993  INFO  Portfolio (live MTM):      $10,102.93  (not used for sizing — includes option bid-ask drag)
+2027-01-01 21:26:13,994  INFO  Checking for assignments...
+2027-01-01 21:26:14,007  INFO    Assignment check: no stock positions found — all clear
+2027-01-01 21:26:14,007  INFO  Computing regimes...
+2027-01-01 21:26:14,672  INFO    IWM: Trend=bearish  Vol=low  ATR=contracting  → regime_dispatched
+2027-01-01 21:26:14,672  INFO      $259.94  VIX=17.7  HV=18.3%  RSI=39.1  fresh_VIX_high=False
+2027-01-01 21:26:14,672  INFO  Managing open positions...
+2027-01-01 21:26:14,672  INFO    Slot IWM_A: no open position
+2027-01-01 21:26:14,672  INFO    Slot IWM_B: no open position
+2027-01-01 21:26:14,672  INFO    Slot IWM_C: no open position
+2027-01-01 21:26:14,673  INFO    Slot IWM_D: no open position
+2027-01-01 21:26:14,673  INFO  Checking entry opportunities...
+2027-01-01 21:26:14,673  INFO    Slot IWM_A: gated until 2027-01-04
+2027-01-01 21:26:14,673  INFO    Slot IWM_B: gated until 2027-01-04
+2027-01-01 21:26:14,673  INFO    Slot IWM_C: gated until 2027-01-04
+2027-01-01 21:26:14,673  INFO    Slot IWM_D: gated until 2027-01-04
+2027-01-01 21:26:14,674  INFO  State saved.
+2027-01-01 21:26:14,675  INFO  ------------------------------------------------------------
+2027-01-01 21:26:14,675  INFO    Slot IWM_A (IWM 17.5%): EMPTY  next: 2027-01-04
+2027-01-01 21:26:14,675  INFO    Slot IWM_B (IWM 17.5%): EMPTY  next: 2027-01-04
+2027-01-01 21:26:14,675  INFO    Slot IWM_C (IWM 17.5%): EMPTY  next: 2027-01-04
+2027-01-01 21:26:14,675  INFO    Slot IWM_D (IWM 17.5%): EMPTY  next: 2027-01-04
+2027-01-01 21:26:14,675  INFO    Portfolio: $10,103  |  Cash reserve ~20%
+2027-01-01 21:26:14,675  INFO  Generating daily live diagrams...
+2027-01-01 21:26:16,039  INFO  Failed to extract font properties from /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf: Non-scalable fonts are not supported
+2027-01-01 21:26:16,118  INFO  generated new fontManager
+2027-01-01 21:26:16,324  INFO  Generating portfolio equity chart...
+2027-01-01 21:26:16,815  INFO    Portfolio chart saved: diagrams/portfolio_equity.png  (value=$10,103, PnL=+$1,103)
+2027-01-01 21:26:16,815  INFO  Done.
