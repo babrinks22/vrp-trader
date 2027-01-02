@@ -15,8 +15,8 @@
 #       export ALPACA_PAPER=true          # set false for live
 #
 #  Run:  python vrp_live_trader.py
-#    Schedule via cron: 30 9 * * 1-5  (9:30 AM ET, Mon-Fri)
-#    Or run manually each morning before 10 AM ET.
+#    Trigger once per trading day around 10:00 AM New York time.
+#    Runs outside market hours change nothing and send no orders.
 #
 #  How it works:
 #    Each run takes ~60 seconds. It:
@@ -175,6 +175,8 @@ CONFIG = {
     # Credit limit orders: submit at mid, then widen by this if unfilled
     "limit_offset":    0.05,   # widen by $0.05 if not filled in 30s
     "max_fill_retries": 3,
+    "entry_cutoff_min": 15,    # no new entries in the last 15 min of the session
+                               # (one entry can take ~9 min to walk its limit)
 
     # ── Files ─────────────────────────────────────────────────
     "state_file":     "state.json",
@@ -230,6 +232,23 @@ REGIME_MAP = {
     ("bearish", "high", "contracting"): "call_credit_spread",
     ("bearish", "high", "expanding"):   "call_credit_spread",
 }
+
+
+# ══════════════════════════════════════════════════════════════
+#  NEW YORK TIME
+# ══════════════════════════════════════════════════════════════
+
+def now_et() -> datetime:
+    """Current time in New York. GitHub's servers run on UTC, so date.today()
+    there rolls over to tomorrow at 7 or 8 PM ET."""
+    if zoneinfo is not None:
+        return datetime.now(zoneinfo.ZoneInfo("America/New_York"))
+    return datetime.now(timezone(timedelta(hours=-5)))
+
+
+def today_et() -> date:
+    """Today's date in New York. Use this instead of date.today()."""
+    return now_et().date()
 
 
 # ══════════════════════════════════════════════════════════════
@@ -517,7 +536,7 @@ def get_risk_free_rate() -> float:
     Cached to disk for 24 hours to avoid hammering yfinance on every brentq call.
     Falls back to CONFIG["r"] if the fetch fails.
     """
-    today_iso = date.today().isoformat()
+    today_iso = today_et().isoformat()
     try:
         if _RATE_CACHE_FILE.exists():
             cached = json.loads(_RATE_CACHE_FILE.read_text())
@@ -893,7 +912,7 @@ def get_regime(cfg: dict, ticker: str = "IWM") -> dict:
 def find_contract(trade_client, opt_data_client,
                   underlying: str, option_type: str,
                   target_delta: float, target_strike: float,
-                  target_expiry: date) -> dict:
+                  target_expiry: date, tolerance_days: int = None) -> dict:
     """
     Find the option contract closest to target_strike expiring closest to
     target_expiry, subject to a bid-ask quality filter.
@@ -906,8 +925,10 @@ def find_contract(trade_client, opt_data_client,
 
     Returns dict with {symbol, strike, expiry, type, bid, ask, mid} or None.
     """
-    exp_min = (target_expiry - timedelta(days=CONFIG["dte_tolerance"])).isoformat()
-    exp_max = (target_expiry + timedelta(days=CONFIG["dte_tolerance"])).isoformat()
+    # tolerance_days=0 restricts the search to exactly target_expiry
+    tol = CONFIG["dte_tolerance"] if tolerance_days is None else tolerance_days
+    exp_min = (target_expiry - timedelta(days=tol)).isoformat()
+    exp_max = (target_expiry + timedelta(days=tol)).isoformat()
 
     # Bound the query to a strike band around the target. WITHOUT a strike
     # filter, get_option_contracts returns only its first page (limit
@@ -999,6 +1020,47 @@ def find_contract(trade_client, opt_data_client,
                     f"using fallback {fallback['symbol']} anyway "
                     f"(bid={fallback['bid']:.2f} ask={fallback['ask']:.2f})")
     return fallback
+
+
+def pick_expiry(trade_client, underlying: str, strike_targets: dict,
+                target_expiry: date):
+    """
+    Choose ONE expiration for every leg of the spread.
+
+    strike_targets: {"put": strike, "call": strike} for the sides being traded.
+    Considers expirations within dte_tolerance that list contracts on every
+    side. Prefers Friday (the most liquid weekly cycle, and the one almost all
+    past entries used), then the date closest to target_expiry.
+
+    Returns a date, or None if no expiration works for every side.
+    """
+    tol = timedelta(days=CONFIG["dte_tolerance"])
+    common = None
+    for opt_type, strike in strike_targets.items():
+        try:
+            res = trade_client.get_option_contracts(
+                GetOptionContractsRequest(
+                    underlying_symbols=[underlying],
+                    expiration_date_gte=(target_expiry - tol).isoformat(),
+                    expiration_date_lte=(target_expiry + tol).isoformat(),
+                    type=ContractType.PUT if opt_type == "put" else ContractType.CALL,
+                    status=AssetStatus.ACTIVE,
+                    strike_price_gte=f"{strike * 0.97:.2f}",
+                    strike_price_lte=f"{strike * 1.03:.2f}",
+                    limit=500,
+                )
+            )
+        except Exception as e:
+            log.error(f"  Expiration lookup failed ({opt_type}): {e}")
+            return None
+        found = {c.expiration_date if isinstance(c.expiration_date, date)
+                 else date.fromisoformat(str(c.expiration_date))
+                 for c in (res.option_contracts or [])}
+        common = found if common is None else common & found
+    if not common:
+        return None
+    return min(common, key=lambda d: (d.weekday() != 4,
+                                      abs((d - target_expiry).days), d))
 
 
 # ══════════════════════════════════════════════════════════════
@@ -1439,28 +1501,41 @@ def close_position_by_legs(trade_client, opt_data_client,
       - success: True iff every leg was confirmed closed (or expired/missing)
       - failed_legs: list of leg symbols that could not be closed
 
-    Best-effort semantics: the slot is freed even when some legs failed,
-    but the caller uses failed_legs to tag the trade as a partial close.
+    A leg only counts as closed once the account shows it gone. If any leg is
+    still open, the caller keeps the position and retries on the next run.
+    Legs already closed are remembered in position_state["closed_legs"]
+    ({symbol: approx. price}) so P&L stays right across retries.
     """
     MIN_CLOSE_VALUE = 0.03   # $/share — don't chase options below this
     leg_symbols  = position_state.get("leg_symbols", [])
     leg_sides    = position_state.get("leg_sides",   [])
     contracts    = position_state.get("contracts",   1)
-    closed_count = 0
-    failed_legs  = []
+    closed_legs  = position_state.setdefault("closed_legs", {})
 
-    # Read current position sizes from Alpaca
+    # Never send closing orders while the market is closed: limit orders sit
+    # unfilled and market orders are rejected.
+    if not is_market_open():
+        log.warning("  Market is closed — not sending closing orders")
+        return False, [s for s in leg_symbols if s not in closed_legs]
+
+    # Read current position sizes from Alpaca. If this fails we do NOT know
+    # what is open, so nothing may be treated as closed.
     try:
         open_pos = {p.symbol: p for p in trade_client.get_all_positions()}
-    except Exception:
-        open_pos = {}
+    except Exception as e:
+        log.error(f"  Could not read positions, close aborted: {e}")
+        return False, [s for s in leg_symbols if s not in closed_legs]
+
+    mids = _leg_mids(opt_data_client, leg_symbols)
 
     # Partition legs: already-gone / worthless (let expire) / worth-closing
     worth_closing = []   # list of (symbol, is_short)
     for sym, is_short in zip(leg_symbols, leg_sides):
+        if sym in closed_legs:
+            continue
         if sym not in open_pos:
             log.info(f"  Leg {sym}: not in Alpaca positions — already closed/expired")
-            closed_count += 1
+            closed_legs[sym] = mids.get(sym, 0.0)
             continue
         try:
             pos_val   = abs(float(open_pos[sym].market_value))
@@ -1468,61 +1543,107 @@ def close_position_by_legs(trade_client, opt_data_client,
             if per_share < MIN_CLOSE_VALUE:
                 log.info(f"  Leg {sym}: value ${per_share:.3f}/share < "
                          f"${MIN_CLOSE_VALUE} — letting expire worthless")
-                closed_count += 1
                 continue
         except Exception:
             pass
         worth_closing.append((sym, is_short))
 
     if worth_closing:
+        held = {sym: abs(float(open_pos[sym].qty)) for sym, _ in worth_closing}
+
         # ── Try MLEG limit close first (slippage-optimized) ─────────
-        ok, closed_syms = _close_legs_mleg_limit(
+        ok, _ = _close_legs_mleg_limit(
             trade_client, opt_data_client, worth_closing, contracts)
-        if ok:
-            closed_count += len(closed_syms)
-            log.info(f"  MLEG limit close succeeded — {len(closed_syms)} legs")
-        else:
-            # ── Fallback: per-leg market orders (guarantees flat) ───
-            # CRITICAL ORDERING: close SHORT legs first, long legs last.
-            # Selling a long (protective) leg while its short is still
-            # open momentarily creates a NAKED SHORT → Alpaca rejects it
-            # ('account not eligible to trade uncovered option contracts'
-            #  / 'insufficient buying power for cash-secured put').
-            # Buying back the shorts first is always margin-safe; the
-            # remaining longs can then be sold freely.
+        if not ok:
+            # ── Fallback: per-leg market orders ─────────────────────
+            # Shorts first. A long leg is the protection for its short, so
+            # longs are only sold once every short is CONFIRMED closed.
             log.warning("  Falling back to per-leg market orders for close "
                         "(shorts first, then longs)")
-            ordered = sorted(worth_closing,
-                             key=lambda x: 0 if x[1] else 1)  # x[1] = is_short
-            for sym, is_short in ordered:
-                done = False
-                for attempt in range(3):
-                    try:
-                        trade_client.close_position(sym)
-                        log.info(f"  Closed leg (market fallback): {sym} "
-                                 f"({'short' if is_short else 'long'})")
-                        closed_count += 1
-                        done = True
-                        break
-                    except Exception as e:
-                        if attempt < 2:
-                            time.sleep(1.5)
-                        else:
-                            log.error(f"  Failed to close {sym} after 3 attempts: {e}")
-                if not done:
-                    failed_legs.append(sym)
+            shorts = [s for s, is_short in worth_closing if is_short]
+            longs  = [s for s, is_short in worth_closing if not is_short]
+            for sym in shorts:
+                _market_close_leg(trade_client, sym, contracts, held[sym])
+            if _unclosed_legs(trade_client, shorts, held, contracts):
+                log.error("  A short leg is still open — keeping its long leg "
+                          "as protection")
+            else:
+                for sym in longs:
+                    _market_close_leg(trade_client, sym, contracts, held[sym])
 
-    total = len(leg_symbols)
-    success = len(failed_legs) == 0
-
-    if failed_legs:
-        log.warning(f"  Partial close: {closed_count}/{total} legs closed. "
-                    f"Failed: {failed_legs}. Freeing slot anyway — "
-                    f"check Alpaca manually for remaining legs.")
+        # ── Trust the account, not the order responses ──────────────
+        still_open = _unclosed_legs(trade_client, [s for s, _ in worth_closing],
+                                    held, contracts)
+        for sym, _ in worth_closing:
+            if sym not in still_open:
+                closed_legs[sym] = mids.get(sym, 0.0)
     else:
-        log.info(f"  All {closed_count}/{total} legs closed/expired successfully.")
+        still_open = []
 
-    return success, failed_legs
+    if still_open:
+        log.warning(f"  Close incomplete: {still_open} still open. "
+                    f"Position stays on the books and will be retried.")
+        return False, still_open
+
+    log.info(f"  All {len(leg_symbols)} legs closed or left to expire.")
+    return True, []
+
+
+def _leg_mids(opt_data_client, symbols: list) -> dict:
+    """Mid price per leg; legs without a quote are left out."""
+    out = {}
+    try:
+        snaps = opt_data_client.get_option_snapshot(
+            OptionSnapshotRequest(symbol_or_symbols=symbols))
+        for sym in symbols:
+            if sym in snaps and snaps[sym].latest_quote is not None:
+                q = snaps[sym].latest_quote
+                out[sym] = (float(q.bid_price) + float(q.ask_price)) / 2
+    except Exception as e:
+        log.warning(f"  Could not read leg quotes: {e}")
+    return out
+
+
+def _market_close_leg(trade_client, sym: str, contracts: int, held_qty: float):
+    """Send a market order closing one leg, with up to 3 tries."""
+    for attempt in range(3):
+        try:
+            if held_qty > contracts:   # another slot holds the same contract
+                trade_client.close_position(
+                    sym, close_options=ClosePositionRequest(qty=str(contracts)))
+            else:
+                trade_client.close_position(sym)
+            log.info(f"  Market close sent: {sym}")
+            return
+        except Exception as e:
+            if attempt < 2:
+                time.sleep(1.5)
+            else:
+                log.error(f"  Failed to close {sym} after 3 attempts: {e}")
+
+
+def _unclosed_legs(trade_client, symbols: list, held: dict, contracts: int,
+                   max_wait_s: int = 20) -> list:
+    """
+    Poll the account until each leg's quantity has dropped by `contracts`.
+    Returns the legs that are still open (all of them if the account can't
+    be read).
+    """
+    if not symbols:
+        return []
+    remaining = list(symbols)
+    deadline = time.time() + max_wait_s
+    while True:
+        try:
+            now_qty = {p.symbol: abs(float(p.qty))
+                       for p in trade_client.get_all_positions()}
+            remaining = [s for s in symbols
+                         if now_qty.get(s, 0.0) > held[s] - contracts]
+        except Exception as e:
+            log.warning(f"  Could not confirm positions: {e}")
+        if not remaining or time.time() >= deadline:
+            return remaining
+        time.sleep(2)
 
 
 # ══════════════════════════════════════════════════════════════
@@ -2025,63 +2146,57 @@ def manage_slot(trade_client, opt_data_client, slot_id: str,
     log.info(f"  Slot {slot_id}: {pos['spread']}  DTE={dte}  held={days_held}d  "
              f"credit=${pos['credit_received']:.2f}")
 
-    # Rule 1: force close near expiry
-    if dte <= CONFIG["exit_dte"]:
-        log.info(f"  Slot {slot_id}: DTE exit (dte={dte})")
-        success, failed_legs = close_position_by_legs(trade_client, opt_data_client, pos)
-        total_legs = len(pos.get("leg_symbols", []))
-        if failed_legs and total_legs and len(failed_legs) >= total_legs:
-            # NOTHING closed — the position is fully intact. Do NOT record a
-            # P&L and do NOT free the slot (that would desync state from
-            # Alpaca and log a phantom result). Keep the position; it will
-            # be retried next run. Alert URGENTLY — this is near expiry.
-            log.error(f"  Slot {slot_id}: DTE-exit close FAILED ENTIRELY "
-                      f"({len(failed_legs)}/{total_legs} legs still open). "
-                      f"Position INTACT, slot NOT freed — will retry next run. "
-                      f"NEAR EXPIRY: CHECK ALPACA MANUALLY NOW.")
-            if state is not None:
-                state.setdefault("close_failures", []).append({
-                    "slot": slot_id, "date": today.isoformat(),
-                    "kind": "dte_exit", "legs": failed_legs})
-        else:
-            pnl = _estimate_close_pnl(opt_data_client, pos)
-            reason = "dte_exit" if success else "dte_exit_partial"
-            _record_close(slot_state, today, reason, pnl,
-                          slot_id=slot_id, state=state,
-                          failed_legs=failed_legs)
+    if not is_market_open():
+        log.info(f"  Slot {slot_id}: market closed — position left unchanged")
+        return slot_state
 
+    # Rule 0: finish a close that an earlier run could not complete
+    # Rule 1: force close near expiry
     # Rule 2: profit target
+    reason = (pos.get("close_pending") or {}).get("reason")
+    if reason:
+        log.info(f"  Slot {slot_id}: retrying unfinished close ({reason})")
+    elif dte <= CONFIG["exit_dte"]:
+        reason = "dte_exit"
+        log.info(f"  Slot {slot_id}: DTE exit (dte={dte})")
     elif days_held >= CONFIG["min_hold_days"]:
         current_value = _get_spread_value(opt_data_client, pos)
         if current_value is not None:
             profit = pos["credit_received"] - current_value
             target = pos["credit_received"] * CONFIG["profit_target"]
             if profit >= target:
+                reason = "profit_target"
                 log.info(f"  Slot {slot_id}: profit target  "
                          f"profit=${profit:.2f} >= target=${target:.2f}")
-                success, failed_legs = close_position_by_legs(trade_client, opt_data_client, pos)
-                total_legs = len(pos.get("leg_symbols", []))
-                if failed_legs and total_legs and len(failed_legs) >= total_legs:
-                    # NOTHING closed — position fully intact. Do NOT log a
-                    # phantom profit and do NOT free the slot. Keep the
-                    # position; profit target will re-trigger next run with
-                    # the (now fixed) close path.
-                    log.error(f"  Slot {slot_id}: profit-target close FAILED "
-                              f"ENTIRELY ({len(failed_legs)}/{total_legs} legs "
-                              f"still open). Position INTACT, slot NOT freed, "
-                              f"no P&L recorded — will retry next run. "
-                              f"CHECK ALPACA MANUALLY.")
-                    if state is not None:
-                        state.setdefault("close_failures", []).append({
-                            "slot": slot_id, "date": today.isoformat(),
-                            "kind": "profit_target", "legs": failed_legs})
-                else:
-                    pnl = profit * pos["contracts"] * 100
-                    reason = "profit_target" if success else "profit_target_partial"
-                    _record_close(slot_state, today, reason, pnl,
-                                  slot_id=slot_id, state=state,
-                                  failed_legs=failed_legs)
+    if not reason:
+        return slot_state
 
+    # Value the spread before closing, while every leg is still quoted
+    pnl = _estimate_close_pnl(opt_data_client, pos)
+    success, failed_legs = close_position_by_legs(trade_client, opt_data_client, pos)
+
+    if success:
+        pos.pop("close_pending", None)
+        pos.pop("closed_legs", None)
+        _record_close(slot_state, today, reason, pnl, slot_id=slot_id, state=state)
+        return slot_state
+
+    # At least one leg is still open: keep the trade on the books, record no
+    # P&L, and do not free the slot.
+    since = (pos.get("close_pending") or {}).get("since", today.isoformat())
+    pos["close_pending"] = {"reason": reason, "since": since, "open_legs": failed_legs}
+    log.error(f"  Slot {slot_id}: close NOT complete — still open: {failed_legs}. "
+              f"No P&L recorded, slot not freed, will retry next run. "
+              f"CHECK ALPACA (DTE={dte}).")
+    if state is not None:
+        state.setdefault("close_failures", []).append({
+            "slot": slot_id, "date": today.isoformat(),
+            "kind": reason, "legs": failed_legs})
+    send_alert(
+        title=f"VRP: {slot_id} close FAILED",
+        message=(f"{slot_id}: {reason} close incomplete, DTE={dte}. "
+                 f"Still open: {failed_legs}. Will retry next run."),
+        priority="urgent", tags="rotating_light,warning")
     return slot_state
 
 
@@ -2100,11 +2215,15 @@ def _get_spread_value(opt_data_client, pos: dict) -> float:
         syms = pos.get("leg_symbols", [])
         if not syms:
             return None
+        closed_legs = pos.get("closed_legs", {})   # legs closed by an earlier try
         snaps = opt_data_client.get_option_snapshot(
             OptionSnapshotRequest(symbol_or_symbols=syms)
         )
         total = 0.0
         for sym, is_short in zip(syms, pos.get("leg_sides", [])):
+            if sym in closed_legs:
+                total += -closed_legs[sym] if is_short else closed_legs[sym]
+                continue
             if sym not in snaps:
                 # Quote missing — could be expired or just unavailable
                 log.warning(f"  _get_spread_value: missing snapshot for {sym}")
@@ -2143,7 +2262,11 @@ def _terminal_spread_value(pos: dict, underlying_close: float) -> float:
     Short legs add a cost-to-close (positive), long legs reduce it.
     """
     total = 0.0
+    closed_legs = pos.get("closed_legs", {})
     for sym, is_short in zip(pos.get("leg_symbols", []), pos.get("leg_sides", [])):
+        if sym in closed_legs:
+            total += closed_legs[sym] if is_short else -closed_legs[sym]
+            continue
         opt, k = _parse_strike_from_occ(sym)
         if opt == "put":
             payoff = max(k - underlying_close, 0.0)
@@ -2175,7 +2298,7 @@ def _estimate_close_pnl(opt_data_client, pos: dict) -> float:
     """
     try:
         expiry = date.fromisoformat(str(pos.get("expiry", "")))
-        dte = (expiry - date.today()).days
+        dte = (expiry - today_et()).days
     except Exception:
         dte = 99   # unknown; treat as live
 
@@ -2317,32 +2440,25 @@ NYSE_EARLY_CLOSE = {
 }
 
 
-def is_market_open() -> bool:
+def is_market_open(minutes_left: int = 0) -> bool:
     """
     Return True if US options market is currently open.
     Accounts for weekends, full-day NYSE holidays, and half-day closes (1pm ET).
     """
-    if zoneinfo is not None:
-        et = zoneinfo.ZoneInfo("America/New_York")
-    else:
-        # fallback: UTC-5 (ignores DST — fine for is-it-open check, edge cases rare)
-        et = timezone(timedelta(hours=-5))
-
-    now_et = datetime.now(et)
-    if now_et.weekday() > 4:
+    now = now_et()
+    if now.weekday() > 4:
         return False
 
-    iso = now_et.date().isoformat()
+    iso = now.date().isoformat()
     if iso in NYSE_HOLIDAYS:
         return False
 
-    market_open = now_et.replace(hour=9,  minute=30, second=0, microsecond=0)
-    if iso in NYSE_EARLY_CLOSE:
-        market_close = now_et.replace(hour=13, minute=0, second=0, microsecond=0)
-    else:
-        market_close = now_et.replace(hour=16, minute=0, second=0, microsecond=0)
+    market_open = now.replace(hour=9,  minute=30, second=0, microsecond=0)
+    close_hour  = 13 if iso in NYSE_EARLY_CLOSE else 16
+    market_close = now.replace(hour=close_hour, minute=0, second=0, microsecond=0)
 
-    return market_open <= now_et <= market_close
+    # minutes_left lets callers require enough time to finish an order
+    return market_open <= now < market_close - timedelta(minutes=minutes_left)
 
 
 def _next_trading_day(d) -> str:
@@ -2375,9 +2491,10 @@ def enter_slot(trade_client, opt_data_client, slot_id: str,
         return slot_state
 
     # Only enter during market hours
-    if not is_market_open():
-        log.info(f"  Slot {slot_id}: market closed — skipping entry, will retry next run")
-        slot_state["next_entry"] = _next_trading_day(today)
+    # next_entry is left alone here so a later run today can still enter.
+    if not is_market_open(minutes_left=CONFIG["entry_cutoff_min"]):
+        log.info(f"  Slot {slot_id}: market closed or too close to the close — "
+                 f"skipping entry, will retry next run")
         return slot_state
 
     # Safety: count already-open option legs for this ticker.
@@ -2435,6 +2552,23 @@ def enter_slot(trade_client, opt_data_client, slot_id: str,
     T           = cfg["slot_dte"] / 365
 
     target_expiry = today + timedelta(days=cfg["slot_dte"])
+
+    # Every leg must share one expiration. Without this, each leg snapped to
+    # the nearest strike on ANY date within ±3 days, which could pair a short
+    # leg with a long leg that expires first (an uncovered short).
+    strike_targets = {
+        side: find_strike_by_delta(S, rfr, iv, T, params[f"{side}_delta"], side)
+        for side in ("put", "call") if params[f"{side}_delta"] > 0
+    }
+    expiry = pick_expiry(trade_client, ticker, strike_targets, target_expiry)
+    if expiry is None:
+        log.warning(f"  Slot {slot_id}: no single expiration near {target_expiry} "
+                    f"lists every leg — skipping entry")
+        slot_state["next_entry"] = _next_trading_day(today)
+        return slot_state
+    log.info(f"  Slot {slot_id}: using expiration {expiry} for all legs")
+    target_expiry = expiry
+
     log.info(f"  Slot {slot_id}: entering {spread_name}  "
              f"regime={regime['trend']}+{regime['vol']}+{regime['atr']}  "
              f"rfr={rfr*100:.2f}%  iv_est={iv:.3f}  target_expiry={target_expiry}")
@@ -2463,7 +2597,8 @@ def enter_slot(trade_client, opt_data_client, slot_id: str,
         # re-pick strike. Corrects for IV ≠ HV×factor in shifted surfaces.
         try:
             probe = find_contract(trade_client, opt_data_client, ticker, "put",
-                                  params["put_delta"], put_short_target, target_expiry)
+                                  params["put_delta"], put_short_target, target_expiry,
+                                  tolerance_days=0)
             if probe and probe.get("mid", 0) > 0 and probe.get("strike", 0) > 0:
                 iv_implied = _implied_vol_from_price(
                     S=S, K=probe["strike"], T=T, r=rfr,
@@ -2485,9 +2620,11 @@ def enter_slot(trade_client, opt_data_client, slot_id: str,
         put_long_target = put_short_target - put_width
 
         short_put = find_contract(trade_client, opt_data_client, ticker, "put",
-                                  params["put_delta"], put_short_target, target_expiry)
+                                  params["put_delta"], put_short_target, target_expiry,
+                                  tolerance_days=0)
         long_put  = find_contract(trade_client, opt_data_client, ticker, "put",
-                                  params["put_delta"] * 0.5, put_long_target, target_expiry)
+                                  params["put_delta"] * 0.5, put_long_target, target_expiry,
+                                  tolerance_days=0)
 
         if not short_put or not long_put:
             log.error(f"  Slot {slot_id}: could not find put contracts, skipping")
@@ -2515,9 +2652,11 @@ def enter_slot(trade_client, opt_data_client, slot_id: str,
         call_long_target = call_short_target + call_width
 
         short_call = find_contract(trade_client, opt_data_client, ticker, "call",
-                                   params["call_delta"], call_short_target, target_expiry)
+                                   params["call_delta"], call_short_target, target_expiry,
+                                  tolerance_days=0)
         long_call  = find_contract(trade_client, opt_data_client, ticker, "call",
-                                   params["call_delta"] * 0.5, call_long_target, target_expiry)
+                                   params["call_delta"] * 0.5, call_long_target, target_expiry,
+                                  tolerance_days=0)
 
         # Sanity check: long call must be ABOVE short call
         if short_call and long_call:
@@ -2552,6 +2691,14 @@ def enter_slot(trade_client, opt_data_client, slot_id: str,
             leg_symbols += [short_call["symbol"], long_call["symbol"]]
             leg_sides   += [True, False]
             net_credit  += short_call["mid"] - long_call["mid"]
+
+    # Final guard: refuse to submit legs with different expirations
+    leg_expiries = {str(c["expiry"]) for c in (short_put, long_put, short_call, long_call) if c}
+    if len(leg_expiries) != 1:
+        log.error(f"  Slot {slot_id}: legs have different expirations "
+                  f"{sorted(leg_expiries)} — skipping entry")
+        slot_state["next_entry"] = _next_trading_day(today)
+        return slot_state
 
     if net_credit <= 0:
         log.warning(f"  Slot {slot_id}: zero/negative credit ${net_credit:.2f} — "
@@ -2718,7 +2865,7 @@ def enter_slot(trade_client, opt_data_client, slot_id: str,
 # ══════════════════════════════════════════════════════════════
 
 def run():
-    today = date.today()
+    today = today_et()
     log.info("=" * 60)
     log.info(f"VRP Live Trader — {today}  {'PAPER' if PAPER else 'LIVE'}")
     log.info("=" * 60)
@@ -2788,6 +2935,22 @@ def run():
     # removed when the two assignment functions were merged (#19).
     log.info("Checking for assignments...")
     assignment_alerts = check_assignment(trade_client, state, today)
+
+    # ── Market-hours gate ─────────────────────────────────────
+    # Outside market hours nothing can fill, so leave every slot untouched.
+    if not is_market_open():
+        log.warning(f"Market is closed ({now_et():%a %Y-%m-%d %H:%M} ET) — "
+                    f"no orders sent, positions and entry dates unchanged.")
+        for alert in assignment_alerts:
+            send_alert(title="Assignment detected", message=alert,
+                       priority="urgent", tags="rotating_light,warning")
+        open_ids = [k for k, v in state["slots"].items() if v.get("position")]
+        if open_ids and today.weekday() < 5 and today.isoformat() not in NYSE_HOLIDAYS:
+            send_alert(title="VRP: run was outside market hours",
+                       message=f"Open positions were NOT managed: {open_ids}",
+                       priority="high", tags="warning")
+        save_state(state)
+        return
 
     # ── Regime detection (one per distinct ticker in TICKER_SLOTS) ─
     # NOTE: still computed for logging/diagnostics even though
@@ -3036,7 +3199,7 @@ def dump_state_cli() -> int:
     SSH-ing or parsing JSON by eye.
     """
     state = load_state()
-    today = date.today()
+    today = today_et()
     print(f"State file: {CONFIG['state_file']}")
     print(f"Today:      {today}")
     print(f"Initial:    ${state.get('initial_capital') or 0:,.2f}")
