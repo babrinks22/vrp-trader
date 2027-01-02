@@ -6268,3 +6268,11 @@
 2027-01-01 21:26:16,324  INFO  Generating portfolio equity chart...
 2027-01-01 21:26:16,815  INFO    Portfolio chart saved: diagrams/portfolio_equity.png  (value=$10,103, PnL=+$1,103)
 2027-01-01 21:26:16,815  INFO  Done.
+2027-01-01 19:59:33,552  INFO  ============================================================
+2027-01-01 19:59:33,552  INFO  VRP Live Trader — 2027-01-01  LIVE
+2027-01-01 19:59:33,552  INFO  ============================================================
+2027-01-01 19:59:33,609  INFO  Portfolio (last equity):   $10,102.93  (Live)
+2027-01-01 19:59:33,609  INFO  Portfolio (live MTM):      $10,102.93  (not used for sizing — includes option bid-ask drag)
+2027-01-01 19:59:33,609  INFO  Checking for assignments...
+2027-01-01 19:59:33,622  INFO    Assignment check: no stock positions found — all clear
+2027-01-01 19:59:33,623  WARNING  Market is closed (Fri 2027-01-01 19:59 ET) — no orders sent, positions and entry dates unchanged.
