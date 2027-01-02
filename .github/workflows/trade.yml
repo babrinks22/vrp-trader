@@ -1,15 +1,22 @@
 name: VRP Daily Trade
 
+# Started by an outside scheduler at 10:00 AM New York time, Mon-Fri.
+# GitHub's own "schedule" trigger was removed because it ran hours late.
+# You can still start it by hand: Actions tab > VRP Daily Trade > Run workflow.
 on:
-  schedule:
-    - cron: '32 14 * * 1-5'
   workflow_dispatch:
 
 permissions:
   contents: write
 
+# Never let two runs trade at the same time
+concurrency:
+  group: vrp-trade
+  cancel-in-progress: false
+
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+  TZ: America/New_York
 
 jobs:
   trade:
